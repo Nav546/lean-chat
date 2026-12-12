@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lean Chat</title>
+<style>
+  :root{--bg:#ffffff;--ink:#1f2328;--muted:#8a919a;--line:#e6e8eb;--soft:#f3f4f6;--accent:#1f2328;--accent-ink:#ffffff}
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#111315;--ink:#e8eaed;--muted:#7d848c;--line:#24282d;--soft:#1b1e22;--accent:#e8eaed;--accent-ink:#111315}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .app{max-width:640px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;padding:0 16px}
+  h1{font-size:15px;font-weight:600;margin:0;padding:18px 0 10px;color:var(--muted)}
+  #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:8px 0}
+  .msg{max-width:88%;white-space:pre-wrap;word-wrap:break-word}
+  .user{align-self:flex-end;background:var(--soft);padding:9px 14px;border-radius:16px}
+  .bot{align-self:flex-start}
+  .meta{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+  .err{color:var(--muted);font-style:italic}
+  form{display:flex;gap:8px;padding:12px 0 18px}
+  input{flex:1;padding:12px 16px;border:1px solid var(--line);border-radius:999px;background:var(--bg);
+    color:var(--ink);font:inherit;outline:none}
+  input:focus{border-color:var(--muted)}
+  button{border:0;border-radius:999px;background:var(--accent);color:var(--accent-ink);
+    padding:0 20px;font:inherit;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.4;cursor:not-allowed}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Lean Chat · 20 messages per day</h1>
+  <div id="log"></div>
+  <form id="f">
+    <input id="q" maxlength="1000" placeholder="Ask something..." autocomplete="off">
+    <button id="s">Send</button>
+  </form>
+</div>
+<script>
+let summary = "", history = [];
+const log = document.getElementById("log"), q = document.getElementById("q"), s = document.getElementById("s");
+function add(text, cls, meta){
+  const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text;
+  if(meta){ const m = document.createElement("span"); m.className = "meta"; m.textContent = meta; d.appendChild(m); }
+  log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+}
+document.getElementById("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  const message = q.value.trim(); if(!message) return;
+  q.value = ""; add(message, "user"); s.disabled = q.disabled = true;
+  const wait = add("…", "bot err");
+  try{
+    const r = await fetch("/chat", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({message, summary, history})});
+    let data = {}; try{ data = await r.json(); }catch(_){}
+    wait.remove();
+    if(!r.ok){ add(typeof data.detail === "string" ? data.detail : "Something went wrong.", "bot err"); }
+    else{ summary = data.summary; history = data.history;
+      add(data.reply, "bot", `${data.tokens.in} in · ${data.tokens.out} out`); }
+  }catch(_){ wait.remove(); add("Network error. Try again.", "bot err"); }
+  s.disabled = q.disabled = false; q.focus();
+});
+q.focus();
+</script>
+</body>
+</html>
