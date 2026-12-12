@@ -13,9 +13,15 @@
   body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
   .app{max-width:640px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;padding:0 16px}
   header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0 10px}
-  h1{font-size:15px;font-weight:600;margin:0;color:var(--muted)}
+  h1{font-size:15px;font-weight:400;margin:0;color:var(--muted)}
+  h1 b{font-weight:700;color:var(--ink);font-size:17px}
   #wx{font-size:13px;color:var(--muted);white-space:nowrap;display:none}
   #wx.on{display:block}
+  .wxbtn{background:none;color:var(--muted);border:1px solid var(--line);padding:5px 11px;font-size:12px;font-weight:500}
+  .wxbtn:hover{border-color:var(--muted)}
+  #wx{text-align:right}
+  #wxnote{display:none;font-size:11px;line-height:1.4;color:var(--muted);padding:0 0 8px}
+  #wxnote.on{display:block}
   #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:8px 0}
   .msg{max-width:88%;white-space:pre-wrap;word-wrap:break-word}
   .user{align-self:flex-end;background:var(--soft);padding:9px 14px;border-radius:16px}
@@ -34,9 +40,10 @@
 <body>
 <div class="app">
   <header>
-    <h1>Lean Chat · 20 messages per day</h1>
+    <h1><b>Lean Chat</b> · 20 messages per day</h1>
     <div id="wx" title="Local weather"></div>
   </header>
+  <div id="wxnote"></div>
   <div id="log"></div>
   <form id="f">
     <input id="q" maxlength="1000" placeholder="Ask something..." autocomplete="off">
@@ -76,7 +83,7 @@ function wxIcon(c){
   if(c >= 61 && c <= 67) return "🌧️"; if((c >= 71 && c <= 77) || c === 85 || c === 86) return "❄️";
   if(c >= 80 && c <= 82) return "🌦️"; if(c >= 95) return "⛈️"; return "🌡️";
 }
-async function showWeather(){
+async function showWeather(quiet){
   try{
     if(!navigator.geolocation) return;
     const pos = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, {timeout: 8000, maximumAge: 600000}));
@@ -92,11 +99,39 @@ async function showWeather(){
       place = g.city || g.locality || "";
     }catch(_){}
     const el = document.getElementById("wx");
-    el.textContent = `${wxIcon(w.current.weather_code)} ${t}°${f ? "F" : "C"}${place ? " · " + place : ""}`;
+    el.textContent = `${wxIcon(w.current.weather_code)} ≈${t}°${f ? "F" : "C"}${place ? " · " + place : ""}`;
+    el.title = "Estimate from a weather model for your area. It can differ by a few degrees from a local station. Updates every 15 minutes.";
+    const note = document.getElementById("wxnote");
+    note.textContent = "Estimate from a weather model for your area. It can differ by a few degrees from a local station. Updates every 15 minutes.";
+    note.classList.add("on");
     el.classList.add("on");
-  }catch(_){ /* permission denied or service down: just show nothing */ }
+    if(!globalThis._wxTimer) globalThis._wxTimer = setInterval(() => showWeather(true), 15 * 60 * 1000);
+  }catch(_){
+    if(quiet) return;   // a failed background refresh keeps the last good reading
+    const el = document.getElementById("wx");
+    el.textContent = "Weather unavailable"; el.classList.add("on");
+  }
 }
-showWeather();
+// Ask for location only when the visitor taps the button (or already allowed it before).
+function wxButton(){
+  const el = document.getElementById("wx");
+  el.textContent = "";
+  const b = document.createElement("button"); b.type = "button"; b.className = "wxbtn";
+  b.textContent = "📍 Show local weather";
+  b.title = "Your browser will ask to use your location. It is never sent to this site's server.";
+  b.onclick = () => { el.textContent = "Locating…"; showWeather(); };
+  el.appendChild(b); el.classList.add("on");
+}
+(async () => {
+  try{
+    if(navigator.permissions){
+      const p = await navigator.permissions.query({name: "geolocation"});
+      if(p.state === "granted"){ showWeather(); return; }
+      if(p.state === "denied"){ return; }   // they said no before: don't nag
+    }
+  }catch(_){}
+  wxButton();
+})();
 </script>
 </body>
 </html>
