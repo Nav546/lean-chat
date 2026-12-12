@@ -12,7 +12,10 @@
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
   .app{max-width:640px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;padding:0 16px}
-  h1{font-size:15px;font-weight:600;margin:0;padding:18px 0 10px;color:var(--muted)}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0 10px}
+  h1{font-size:15px;font-weight:600;margin:0;color:var(--muted)}
+  #wx{font-size:13px;color:var(--muted);white-space:nowrap;display:none}
+  #wx.on{display:block}
   #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:8px 0}
   .msg{max-width:88%;white-space:pre-wrap;word-wrap:break-word}
   .user{align-self:flex-end;background:var(--soft);padding:9px 14px;border-radius:16px}
@@ -30,7 +33,10 @@
 </head>
 <body>
 <div class="app">
-  <h1>Lean Chat · 20 messages per day</h1>
+  <header>
+    <h1>Lean Chat · 20 messages per day</h1>
+    <div id="wx" title="Local weather"></div>
+  </header>
   <div id="log"></div>
   <form id="f">
     <input id="q" maxlength="1000" placeholder="Ask something..." autocomplete="off">
@@ -55,13 +61,42 @@ document.getElementById("f").addEventListener("submit", async e => {
       body: JSON.stringify({message, summary, history})});
     let data = {}; try{ data = await r.json(); }catch(_){}
     wait.remove();
-    if(!r.ok){ add(typeof data.detail === "string" ? data.detail : "Something went wrong.", "bot err"); }
+    if(!r.ok){ add(typeof data.detail === "string" ? data.detail : `Something went wrong (error ${r.status}).`, "bot err"); }
     else{ summary = data.summary; history = data.history;
       add(data.reply, "bot", `${data.tokens.in} in · ${data.tokens.out} out`); }
   }catch(_){ wait.remove(); add("Network error. Try again.", "bot err"); }
   s.disabled = q.disabled = false; q.focus();
 });
 q.focus();
+
+// ---- Local weather (runs in the visitor's browser; costs no tokens) ----
+function wxIcon(c){
+  if(c === 0) return "☀️"; if(c <= 2) return "🌤️"; if(c === 3) return "☁️";
+  if(c === 45 || c === 48) return "🌫️"; if(c >= 51 && c <= 57) return "🌦️";
+  if(c >= 61 && c <= 67) return "🌧️"; if((c >= 71 && c <= 77) || c === 85 || c === 86) return "❄️";
+  if(c >= 80 && c <= 82) return "🌦️"; if(c >= 95) return "⛈️"; return "🌡️";
+}
+async function showWeather(){
+  try{
+    if(!navigator.geolocation) return;
+    const pos = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, {timeout: 8000, maximumAge: 600000}));
+    const lat = pos.coords.latitude.toFixed(2), lon = pos.coords.longitude.toFixed(2);
+    const f = /^en-US/i.test(navigator.language || "");
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+      `&current=temperature_2m,weather_code&timezone=auto${f ? "&temperature_unit=fahrenheit" : ""}`;
+    const w = await (await fetch(url)).json();
+    const t = Math.round(w.current.temperature_2m);
+    let place = "";
+    try{
+      const g = await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`)).json();
+      place = g.city || g.locality || "";
+    }catch(_){}
+    const el = document.getElementById("wx");
+    el.textContent = `${wxIcon(w.current.weather_code)} ${t}°${f ? "F" : "C"}${place ? " · " + place : ""}`;
+    el.classList.add("on");
+  }catch(_){ /* permission denied or service down: just show nothing */ }
+}
+showWeather();
 </script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 """Lean chat agent: few tokens, cheap model, hard limits."""
+import logging
 import os
 import time
 from collections import defaultdict
@@ -24,6 +25,13 @@ SYSTEM = (
 
 client = Anthropic()  # reads ANTHROPIC_API_KEY from the environment
 app = FastAPI()
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("lean-chat")
+
+
+def text_of(resp) -> str:
+    """Join all text blocks of a reply (the first block is not always text)."""
+    return "".join(getattr(b, "text", "") for b in resp.content).strip()
 
 # ---- Simple in-memory rate limiting (resets on restart; fine for a demo) ----
 usage = defaultdict(int)   # (ip, day) -> count
@@ -51,13 +59,19 @@ def compact(summary: str, history: list[dict]) -> tuple[str, list[dict]]:
         return summary, history
     old, recent = history[:-KEEP_RECENT], history[-KEEP_RECENT:]
     text = "\n".join(f"{m['role']}: {m['content']}" for m in old)
-    resp = client.messages.create(
-        model=MODEL,
-        max_tokens=150,
-        system="Update the running summary in under 80 words. Keep only facts needed to continue the chat.",
-        messages=[{"role": "user", "content": f"Summary so far: {summary or 'none'}\n\nNew turns:\n{text}"}],
-    )
-    return resp.content[0].text, recent
+    try:
+        resp = client.messages.create(
+            model=MODEL,
+            max_tokens=150,
+            thinking={"type": "disabled"},
+            system="Update the running summary in under 80 words. Keep only facts needed to continue the chat.",
+            messages=[{"role": "user", "content": f"Summary so far: {summary or 'none'}\n\nNew turns:\n{text}"}],
+        )
+        new_summary = text_of(resp)[:900] or summary
+    except Exception:
+        log.exception("summary step failed; keeping old summary")
+        new_summary = summary  # never fail the chat because summarising failed
+    return new_summary, recent
 
 
 class Msg(BaseModel):
@@ -83,13 +97,22 @@ def chat(body: ChatIn, request: Request):
     system = SYSTEM + (f"\nConversation so far: {summary}" if summary else "")
     messages = history + [{"role": "user", "content": message}]
 
-    resp = client.messages.create(
-        model=MODEL,
-        max_tokens=MAX_OUTPUT_TOKENS,
-        system=system,
-        messages=messages,
-    )
-    reply = resp.content[0].text
+    try:
+        resp = client.messages.create(
+            model=MODEL,
+            max_tokens=MAX_OUTPUT_TOKENS,
+            thinking={"type": "disabled"},  # Haiku 5.5 thinks by default; thinking would eat the token cap
+            system=system,
+            messages=messages,
+        )
+    except Exception as e:
+        log.exception("model call failed (history=%d msgs): %s", len(history), e)
+        raise HTTPException(502, "The model had a problem. Please try again.")
+    reply = text_of(resp)
+    if not reply:
+        log.error("empty reply, stop_reason=%s", getattr(resp, "stop_reason", None))
+        raise HTTPException(502, "The model returned an empty answer. Please rephrase and try again.")
+    reply = reply[:1800]  # keeps history items under the validation limit
     history += [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
     return {
         "reply": reply,
